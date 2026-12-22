@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>C3BD — Mensajes Cifrados Locales</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- Librería ligera para generar códigos QR en el navegador -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <div class="app-container">
+    <header>
+      <h1>C3BD</h1>
+      <p>Cifrado 100% local · Cero servidores · Enlaces seguros</p>
+    </header>
+
+    <!-- VISTA PRINCIPAL (3 PESTAÑAS) -->
+    <div id="vista-principal">
+      <nav class="tabs">
+        <button class="tab-btn active" onclick="cambiarTab(1)">1. Claves</button>
+        <button class="tab-btn" onclick="cambiarTab(2)">2. QR</button>
+        <button class="tab-btn" onclick="cambiarTab(3)">3. Cifrar</button>
+      </nav>
+
+      <!-- PESTAÑA 1: GENERAR CLAVES -->
+      <section id="tab-1" class="card">
+        <h2>Generar claves personales</h2>
+        <p class="desc">
+          Crea tu archivo <code>claves(id).json</code>. Se guarda automáticamente en este navegador y además se descarga como respaldo.
+        </p>
+
+        <label for="input-id">Tu nombre o alias (ID)</label>
+        <input type="text" id="input-id" placeholder="Ej: juan-carlos" />
+
+        <label for="input-bits">Nivel de bloque</label>
+        <select id="input-bits">
+          <option value="32" selected>32 bits (Recomendado — 33! combinaciones)</option>
+          <option value="64">64 bits (Avanzado — 65! combinaciones)</option>
+        </select>
+
+        <button class="btn btn-primary" onclick="generarYGuardarClaves()">
+          Generar claves personales
+        </button>
+
+        <div id="estado-tab1"></div>
+      </section>
+
+      <!-- PESTAÑA 2: COMPARTIR QR -->
+      <section id="tab-2" class="card hidden">
+        <h2>Compartir claves por QR</h2>
+        <div class="alert">
+          <strong>Aviso de seguridad:</strong> Escanea este QR <strong>solo en persona (offline)</strong>. Si lo envías por WhatsApp o Gmail, cualquiera con acceso a ese chat podrá leer tus mensajes.
+        </div>
+
+        <label for="select-clave-qr">Selecciona tu archivo de claves</label>
+        <select id="select-clave-qr"></select>
+
+        <button class="btn btn-primary" onclick="generarQRClave()">
+          Mostrar QR de importación
+        </button>
+
+        <div id="qr-container" class="hidden"></div>
+        <div id="estado-tab2"></div>
+      </section>
+
+      <!-- PESTAÑA 3: ENCRIPTAR Y GENERAR ENLACE -->
+      <section id="tab-3" class="card hidden">
+        <h2>Cifrar mensaje y generar enlace</h2>
+        <p class="desc">
+          El mensaje cifrado viaja dentro del enlace después del <code>#</code>. Nunca se envía a ningún servidor.
+        </p>
+
+        <label for="select-clave-msg">Clave a utilizar</label>
+        <select id="select-clave-msg"></select>
+
+        <label for="input-mensaje">Mensaje secreto</label>
+        <textarea id="input-mensaje" placeholder="Escribe aquí tu mensaje..."></textarea>
+
+        <button class="btn btn-success" onclick="cifrarYGenerarEnlace()">
+          Encriptar y generar enlace
+        </button>
+
+        <div id="resultado-enlace" class="hidden" style="margin-top: 14px;">
+          <label for="output-url">Enlace listo para enviar por WhatsApp o Gmail</label>
+          <input type="text" id="output-url" readonly />
+          <button class="btn btn-secondary" onclick="copiarEnlace()">Copiar enlace</button>
+        </div>
+
+        <div id="estado-tab3"></div>
+      </section>
+    </div>
+
+    <!-- VISTA AUTOMÁTICA DE DESCIFRADO (SOLO CUANDO EL ENLACE TRAE #MSG_) -->
+    <section id="vista-descifrar" class="card hidden">
+      <h2>Mensaje cifrado con C3BD</h2>
+      <div id="estado-descifrado"></div>
+      <div id="caja-mensaje" class="decrypted-box hidden"></div>
+
+      <div id="zona-cargar-clave" class="hidden" style="margin-top: 12px;">
+        <p class="desc">No encontramos el archivo de claves en este navegador. Cárgalo una vez para desbloquearlo:</p>
+        <input type="file" id="input-file-clave" accept=".json" onchange="cargarClaveDesdeArchivo(event)" />
+      </div>
+
+      <button class="btn btn-secondary" onclick="volverAlInicio()">
+        Ir a la pantalla principal
+      </button>
+    </section>
+
+    <footer>
+      <a class="donate-link" href="https://ko-fi.com/shebys" target="_blank" rel="noopener">
+        Apoyar el proyecto (Donaciones)
+      </a>
+    </footer>
+  </div>
+
+  <script src="c3bdEngine.js"></script>
+  <script>
+    const PREFIJO_STORAGE = "c3bd_clave_";
+    let mensajePendiente = null;
+
+    // Cambio de pestañas
+    function cambiarTab(num) {
+      document.querySelectorAll(".tab-btn").forEach((b, idx) => {
+        b.classList.toggle("active", idx + 1 === num);
+      });
+      for (let i = 1; i <= 3; i++) {
+        document.getElementById(`tab-${i}`).classList.toggle("hidden", i !== num);
+      }
+      if (num === 2 || num === 3) actualizarSelectoresDeClaves();
+    }
+
+    // Obtener todas las claves guardadas en localStorage
+    function obtenerClavesGuardadas() {
+      const lista = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(PREFIJO_STORAGE)) {
+          try {
+            lista.push(JSON.parse(localStorage.getItem(key)));
+          } catch {}
+        }
+      }
+      return lista;
+    }
+
+    function actualizarSelectoresDeClaves() {
+      const claves = obtenerClavesGuardadas();
+      ["select-clave-qr", "select-clave-msg"].forEach((idSel) => {
+        const sel = document.getElementById(idSel);
+        sel.innerHTML = "";
+        if (claves.length === 0) {
+          sel.innerHTML = `<option value="">(Primero genera una clave en la pestaña 1)</option>`;
+        } else {
+          claves.forEach((c) => {
+            const opt = document.createElement("option");
+            opt.value = c.id;
+            opt.textContent = `${c.id} (${c.bits} bits)`;
+            sel.appendChild(opt);
+          });
+        }
+      });
+    }
+
+    // PESTAÑA 1: Generar claves + guardar en localStorage + descargar .json
+    function generarYGuardarClaves() {
+      const rawId = document.getElementById("input-id").value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-");
+      const id = rawId || `usuario-${Math.floor(1000 + Math.random() * 9000)}`;
+      const bits = parseInt(document.getElementById("input-bits").value, 10) || 32;
+
+      const claveObj = {
+        id,
+        bits,
+        semilla: generarSemillaAleatoria(12),
+        semillaMac: generarSemillaAleatoria(12),
+        perm: generarPermutacionAleatoria(bits),
+        creado: new Date().toISOString()
+      };
+
+      const jsonStr = JSON.stringify(claveObj, null, 2);
+      localStorage.setItem(PREFIJO_STORAGE + id, jsonStr);
+
+      // Descarga de respaldo
+      const blob = new Blob([jsonStr], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `claves(${id}).json`;
+      a.click();
+
+      document.getElementById("estado-tab1").innerHTML =
+        `<div class="status-ok">Clave <strong>${id}</strong> creada (${bits} bits), guardada en el navegador y descargada como respaldo.</div>`;
+      actualizarSelectoresDeClaves();
+    }
+
+    // PESTAÑA 2: Generar QR con enlace #IMPORTAR_
+    function generarQRClave() {
+      const id = document.getElementById("select-clave-qr").value;
+      const cont = document.getElementById("qr-container");
+      const estado = document.getElementById("estado-tab2");
+      if (!id) {
+        estado.innerHTML = `<div class="status-err">Primero genera una clave en la pestaña 1.</div>`;
+        return;
+      }
+
+      const claveObj = JSON.parse(localStorage.getItem(PREFIJO_STORAGE + id));
+      const b64 = codificarBase64URL(claveObj);
+      const baseUrl = window.location.href.split("#")[0];
+      const urlImport = `${baseUrl}#IMPORTAR_${b64}`;
+
+      cont.innerHTML = "";
+      cont.classList.remove("hidden");
+      new QRCode(cont, {
+        text: urlImport,
+        width: 220,
+        height: 220,
+        correctLevel: QRCode.CorrectLevel.L
+      });
+
+      estado.innerHTML = `<div class="status-ok">QR listo para <strong>${id}</strong>. Al escanearlo con la cámara normal se guardará automáticamente.</div>`;
+    }
+
+    // PESTAÑA 3: Cifrar y crear enlace #MSG_
+    function cifrarYGenerarEnlace() {
+      const id = document.getElementById("select-clave-msg").value;
+      const texto = document.getElementById("input-mensaje").value;
+      const estado = document.getElementById("estado-tab3");
+
+      if (!id) {
+        estado.innerHTML = `<div class="status-err">Selecciona o genera una clave primero.</div>`;
+        return;
+      }
+      if (!texto.trim()) {
+        estado.innerHTML = `<div class="status-err">Escribe un mensaje para cifrar.</div>`;
+        return;
+      }
+
+      const claveObj = JSON.parse(localStorage.getItem(PREFIJO_STORAGE + id));
+      const ctx = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+      const criptograma = encryptC3BD(texto, claveObj, ctx);
+
+      const payload = { id, ctx, bits: claveObj.bits, data: criptograma };
+      const b64 = codificarBase64URL(payload);
+      const baseUrl = window.location.href.split("#")[0];
+      const urlFinal = `${baseUrl}#MSG_${b64}`;
+
+      document.getElementById("output-url").value = urlFinal;
+      document.getElementById("resultado-enlace").classList.remove("hidden");
+      estado.innerHTML = `<div class="status-ok">Enlace cifrado generado en local.</div>`;
+    }
+
+    function copiarEnlace() {
+      const input = document.getElementById("output-url");
+      input.select();
+      navigator.clipboard.writeText(input.value);
+      document.getElementById("estado-tab3").innerHTML = `<div class="status-ok">Enlace copiado al portapapeles.</div>`;
+    }
+
+    // Procesar hash al abrir la página
+    function procesarHash() {
+      const hash = window.location.hash;
+      if (!hash || hash.length <= 1) return;
+
+      // CASO 1: Importación de clave desde QR (#IMPORTAR_...)
+      if (hash.startsWith("#IMPORTAR_")) {
+        try {
+          const b64 = hash.slice("#IMPORTAR_".length);
+          const claveObj = decodificarBase64URL(b64);
+          localStorage.setItem(PREFIJO_STORAGE + claveObj.id, JSON.stringify(claveObj));
+          history.replaceState(null, "", window.location.pathname);
+          actualizarSelectoresDeClaves();
+          document.getElementById("estado-tab1").innerHTML =
+            `<div class="status-ok">¡Clave <strong>${claveObj.id}</strong> importada y guardada automáticamente desde el QR!</div>`;
+        } catch {
+          document.getElementById("estado-tab1").innerHTML =
+            `<div class="status-err">No se pudo leer el QR de claves.</div>`;
+        }
+        return;
+      }
+
+      // CASO 2: Mensaje cifrado (#MSG_...)
+      if (hash.startsWith("#MSG_")) {
+        document.getElementById("vista-principal").classList.add("hidden");
+        document.getElementById("vista-descifrar").classList.remove("hidden");
+        try {
+          const b64 = hash.slice("#MSG_".length);
+          mensajePendiente = decodificarBase64URL(b64);
+          intentarDescifrar(mensajePendiente);
+        } catch {
+          document.getElementById("estado-descifrado").innerHTML =
+            `<div class="status-err">El enlace está dañado o incompleto.</div>`;
+        }
+      }
+    }
+
+    function intentarDescifrar(payload) {
+      const guardada = localStorage.getItem(PREFIJO_STORAGE + payload.id);
+      const estado = document.getElementById("estado-descifrado");
+      const caja = document.getElementById("caja-mensaje");
+      const zonaSubir = document.getElementById("zona-cargar-clave");
+
+      if (!guardada) {
+        estado.innerHTML = `<div class="alert">Falta la clave <strong>claves(${payload.id}).json</strong> en este navegador.</div>`;
+        zonaSubir.classList.remove("hidden");
+        return;
+      }
+
+      try {
+        const claveObj = JSON.parse(guardada);
+        const { texto, macValido } = decryptC3BD(payload.data, claveObj, payload.ctx);
+        zonaSubir.classList.add("hidden");
+        caja.textContent = texto;
+        caja.classList.remove("hidden");
+        estado.innerHTML = macValido
+          ? `<div class="status-ok">Descifrado con éxito · MAC Válido (Clave: ${payload.id})</div>`
+          : `<div class="status-err">Atención: el mensaje se descifró pero el bloque MAC no coincide.</div>`;
+      } catch (e) {
+        estado.innerHTML = `<div class="status-err">Error al descifrar: ${e.message}</div>`;
+      }
+    }
+
+    function cargarClaveDesdeArchivo(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const claveObj = JSON.parse(reader.result);
+          localStorage.setItem(PREFIJO_STORAGE + claveObj.id, JSON.stringify(claveObj));
+          if (mensajePendiente) intentarDescifrar(mensajePendiente);
+        } catch {
+          document.getElementById("estado-descifrado").innerHTML =
+            `<div class="status-err">El archivo seleccionado no es un claves(id).json válido.</div>`;
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function volverAlInicio() {
+      history.replaceState(null, "", window.location.pathname);
+      document.getElementById("vista-descifrar").classList.add("hidden");
+      document.getElementById("vista-principal").classList.remove("hidden");
+      actualizarSelectoresDeClaves();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      actualizarSelectoresDeClaves();
+      procesarHash();
+    });
+  </script>
+</body>
+</html>
