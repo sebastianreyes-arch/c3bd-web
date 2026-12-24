@@ -21,6 +21,7 @@
         <button class="tab-btn active" onclick="cambiarTab(1)">1. Claves</button>
         <button class="tab-btn" onclick="cambiarTab(2)">2. QR</button>
         <button class="tab-btn" onclick="cambiarTab(3)">3. Cifrar</button>
+        <button type="button" class="tab-btn" id="btn-tab-archivos" onclick="mostrarSeccion('seccionArchivos')">4. Archivos</button>
       </nav>
 
       <!-- PESTAÑA 1: GENERAR CLAVES -->
@@ -91,6 +92,26 @@
       </section>
     </div>
 
+    <section id="seccionArchivos" class="card hidden">
+      <h2>Archivos (.c3bd.txt)</h2>
+      <p class="desc">
+        Sube un archivo <code>.c3bd.txt</code> generado para mensajes largos (más de 1500 caracteres) para descifrarlo en local.
+      </p>
+
+      <label for="inputArchivoC3bd">Selecciona tu archivo cifrado</label>
+      <input type="file" id="inputArchivoC3bd" accept=".c3bd.txt,.txt" />
+
+      <button type="button" id="btnDescifrarArchivo" class="btn btn-primary">
+        Descifrar archivo
+      </button>
+
+      <div id="estadoArchivo"></div>
+
+      <div style="margin-top: 14px;">
+        <label for="resultadoArchivo">Mensaje descifrado</label>
+        <textarea id="resultadoArchivo" rows="10" readonly placeholder="Aquí aparecerá el mensaje descifrado..."></textarea>
+      </div>
+    </section>
     <!-- VISTA AUTOMÁTICA DE DESCIFRADO (SOLO CUANDO EL ENLACE TRAE #MSG_) -->
     <section id="vista-descifrar" class="card hidden">
       <h2>Mensaje cifrado con C3BD</h2>
@@ -121,6 +142,7 @@
 
     // Cambio de pestañas
     function cambiarTab(num) {
+      document.getElementById("seccionArchivos").classList.add("hidden");
       document.querySelectorAll(".tab-btn").forEach((b, idx) => {
         b.classList.toggle("active", idx + 1 === num);
       });
@@ -243,6 +265,23 @@
       const baseUrl = window.location.href.split("#")[0];
       const urlFinal = `${baseUrl}#MSG_${b64}`;
 
+
+      if (texto.length > 1500) {
+        const blob = new Blob([`#MSG_${b64}`], { type: "text/plain;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${id}_${ctx}.c3bd.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(a.href);
+
+        document.getElementById("resultado-enlace").classList.add("hidden");
+        estado.innerHTML = `<div class="status-ok">El mensaje supera los 1500 caracteres. Se descargó como <strong>${id}_${ctx}.c3bd.txt</strong>.</div>`;
+        return;
+      }
+
+
       document.getElementById("output-url").value = urlFinal;
       document.getElementById("resultado-enlace").classList.remove("hidden");
       estado.innerHTML = `<div class="status-ok">Enlace cifrado generado en local.</div>`;
@@ -345,6 +384,53 @@
     window.addEventListener("DOMContentLoaded", () => {
       actualizarSelectoresDeClaves();
       procesarHash();
+    });
+    
+    // Mostrar la sección Archivos y ocultar las pestañas 1, 2 y 3
+    function mostrarSeccion(idSeccion) {
+      for (let i = 1; i <= 3; i++) {
+        document.getElementById(`tab-${i}`).classList.add("hidden");
+      }
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.getElementById(idSeccion).classList.remove("hidden");
+    }
+
+    // Descifrar archivo .c3bd.txt desde la sección Archivos
+    document.getElementById("btnDescifrarArchivo").addEventListener("click", async () => {
+      const inputArchivo = document.getElementById("inputArchivoC3bd");
+      const estadoArchivo = document.getElementById("estadoArchivo");
+      const resultadoArchivo = document.getElementById("resultadoArchivo");
+      const archivo = inputArchivo.files[0];
+
+      if (!archivo) {
+        estadoArchivo.textContent = "Primero selecciona un archivo .c3bd.txt.";
+        return;
+      }
+
+      try {
+        const contenidoRaw = (await archivo.text()).trim();
+        const b64 = contenidoRaw.startsWith("#MSG_")
+          ? contenidoRaw.slice("#MSG_".length)
+          : contenidoRaw;
+
+        const payload = decodificarBase64URL(b64);
+        const guardada = localStorage.getItem(PREFIJO_STORAGE + payload.id);
+
+        if (!guardada) {
+          estadoArchivo.textContent = `Falta la clave claves(${payload.id}).json en este navegador.`;
+          return;
+        }
+
+        const claveObj = JSON.parse(guardada);
+        const { texto, macValido } = decryptC3BD(payload.data, claveObj, payload.ctx);
+
+        resultadoArchivo.value = texto;
+        estadoArchivo.textContent = macValido
+          ? `Descifrado con éxito · MAC Válido (Clave: ${payload.id})`
+          : "Atención: el mensaje se descifró pero el bloque MAC no coincide.";
+      } catch (e) {
+        estadoArchivo.textContent = "Error al leer o descifrar el archivo .c3bd.txt.";
+      }
     });
   </script>
 </body>
